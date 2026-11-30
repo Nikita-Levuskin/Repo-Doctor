@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "repo-doctor"
-version = "1.0.0"
-description = "CLI utility for auditing and standardizing software repositories"
+version = "1.1.0"
+description = "CLI and desktop utility for auditing and standardizing software repositories"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -21,6 +21,7 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Software Development :: Quality Assurance",
 ]
 dependencies = [
@@ -51,6 +52,7 @@ Source = "https://github.com/Nikita-Levuskin/Repo-Doctor"
 
 [project.scripts]
 repo-doctor = "repo_doctor.cli:app"
+repo-doctor-gui = "repo_doctor.gui:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/repo_doctor"]
@@ -58,6 +60,7 @@ packages = ["src/repo_doctor"]
 [tool.hatch.build.targets.sdist]
 include = [
   "/.github",
+  "/.repo-doctor.yml",
   "/demo",
   "/docs",
   "/scripts",
@@ -88,7 +91,7 @@ show_missing = true
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["work"]
+extend-exclude = ["work", "outputs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]

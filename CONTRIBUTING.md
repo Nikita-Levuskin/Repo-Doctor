@@ -10,7 +10,7 @@ source .venv/bin/activate
 python -m pip install -e '.[dev]'
 ruff check .
 mypy src
-pytest --cov=repo_doctor --cov-fail-under=80
+pytest --cov=repo_doctor --cov-branch --cov-fail-under=80
 python -m build
 python -m twine check dist/*
 ```

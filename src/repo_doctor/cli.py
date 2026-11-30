@@ -13,7 +13,8 @@ from repo_doctor.fixer import apply_fixes
 from repo_doctor.models import AuditReport, PullRequestRequest, RepoDoctorConfig
 from repo_doctor.providers import GitHubProvider, GitLabProvider, ProviderError
 from repo_doctor.reporting import format_json, format_text
-from repo_doctor.scanner import ScanError, scan_repository
+from repo_doctor.rules import BUILTIN_RULES
+from repo_doctor.scanner import ScanError, resolve_root, scan_repository
 
 app = typer.Typer(help="Audit and standardize software repositories.", no_args_is_help=True)
 config_app = typer.Typer(help="Configuration operations.")
@@ -37,9 +38,12 @@ def main(
 
 def _audit(path: Path, config: Path | None) -> tuple[RepoDoctorConfig, AuditReport]:
     try:
-        settings = load_config(config)
-        return settings, scan_repository(path, settings)
+        # Resolve the repository before discovering settings so CLI and GUI use the same root.
+        root = resolve_root(path)
+        settings = load_config(config, root=root)
+        return settings, scan_repository(root, settings)
     except (ConfigError, ScanError) as exc:
+        # Invalid input is an execution failure, distinct from findings in a valid audit.
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 
@@ -53,6 +57,8 @@ def scan(
     """Scan a repository and report findings without changing files."""
 
     _, report = _audit(path, config)
+    # scan reports findings without making their severity an exit-code policy.
+    # check supplies that policy when the caller needs a CI admission decision.
     if output not in {"text", "json"}:
         typer.echo("Error: --format must be text or json", err=True)
         raise typer.Exit(code=2)
@@ -68,6 +74,7 @@ def check(
 
     _, report = _audit(path, config)
     typer.echo(format_text(report))
+    # Warnings remain visible but do not block CI; only error-level findings return 1.
     if report.has_errors:
         raise typer.Exit(code=1)
 
@@ -82,15 +89,19 @@ def fix(
 ) -> None:
     """Generate safe fixes; an explicit mode is required."""
 
+    # Neither a missing mode nor conflicting modes may silently authorize a write.
     if dry_run == apply:
         typer.echo("Error: choose exactly one of --dry-run or --apply", err=True)
         raise typer.Exit(code=2)
     settings, report = _audit(path, config)
     try:
+        # overwrite is a separate permission; apply alone preserves existing targets.
         actions = apply_fixes(path, report, settings, apply=apply, overwrite=overwrite)
     except (OSError, ValueError) as exc:
+        # A failed batch may already have written earlier files; this is not a rollback.
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
+    # Serialize action models, rather than Python reprs, for scripts consuming this command.
     typer.echo(json.dumps([item.model_dump() for item in actions], ensure_ascii=False, indent=2))
 
 
@@ -107,12 +118,21 @@ def pr(
 ) -> None:
     """Plan or create a provider change request; this command never commits or pushes."""
 
+    # Remote publication needs its own explicit mode, independent of local file fixes.
     if dry_run == apply:
         typer.echo("Error: choose exactly one of --dry-run or --apply", err=True)
         raise typer.Exit(code=2)
+    adapters = {"github": GitHubProvider, "gitlab": GitLabProvider}
+    adapter = adapters.get(provider)
+    if adapter is None:
+        typer.echo("Error: --provider must be github or gitlab", err=True)
+        raise typer.Exit(code=2)
     try:
-        scan_repository(path, load_config(None))
-    except ScanError as exc:
+        # Validate the local repository and configuration before preparing a remote request.
+        # Findings do not prove that the source branch exists or that its contents were pushed.
+        root = resolve_root(path)
+        scan_repository(root, load_config(None, root=root))
+    except (ConfigError, ScanError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     request = PullRequestRequest(
@@ -122,16 +142,14 @@ def pr(
         target_branch=target_branch,
     )
     if dry_run:
+        # Stop before constructing a client or reading credentials; previews need no token.
         typer.echo(json.dumps({"provider": provider, "request": request.model_dump()}, indent=2))
         return
-    adapters = {"github": GitHubProvider, "gitlab": GitLabProvider}
-    adapter = adapters.get(provider)
-    if adapter is None:
-        typer.echo("Error: --provider must be github or gitlab", err=True)
-        raise typer.Exit(code=2)
     try:
+        # The provider creates only the request; the caller must publish the source branch.
         result = adapter().create(request)
     except ProviderError as exc:
+        # Keep provider failures distinguishable from local input and filesystem errors.
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
     typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
@@ -143,10 +161,8 @@ def validate_config(file: Path) -> None:
 
     try:
         settings = load_config(file)
-        unknown = sorted(set(settings.rules) - {
-            "required-readme", "required-license", "required-gitignore", "required-manifest",
-            "required-ci", "forbidden-env", "suspicious-secret", "readme-local-links",
-        })
+        # Pydantic checks field structure; registry membership is a separate semantic check.
+        unknown = sorted(set(settings.rules) - set(BUILTIN_RULES))
         if unknown:
             raise ConfigError(f"Unknown rules: {', '.join(unknown)}")
     except ConfigError as exc:

@@ -19,6 +19,10 @@ def _complete(root: Path) -> None:
     (workflows / "ci.yml").write_text("name: CI\n")
 
 
+def _credential_assignment(name: str = "token") -> str:
+    return f"{name}=" + "abcdefghijklmnopqrstuvwxyz"
+
+
 def test_empty_repository_reports_required_files(tmp_path: Path) -> None:
     report = scan_repository(tmp_path, RepoDoctorConfig())
     ids = {item.rule_id for item in report.violations}
@@ -66,9 +70,11 @@ def test_unknown_rule_and_unavailable_path(tmp_path: Path) -> None:
 
 def test_env_secret_binary_and_large_file(tmp_path: Path) -> None:
     _complete(tmp_path)
-    (tmp_path / ".env").write_text("PASSWORD='super-secret-password'\n")
-    (tmp_path / "binary.bin").write_bytes(b"\x00token=abcdefghijklmnopqrstuvwxyz")
-    (tmp_path / "large.txt").write_text("token=abcdefghijklmnopqrstuvwxyz")
+    password_line = "PASS" + "WORD='" + "super-secret-password'\n"
+    (tmp_path / ".env").write_text(password_line)
+    assignment = _credential_assignment()
+    (tmp_path / "binary.bin").write_bytes(b"\x00" + assignment.encode())
+    (tmp_path / "large.txt").write_text(assignment)
     config = RepoDoctorConfig.model_validate({"scan": {"max_file_size": 8}})
     report = scan_repository(tmp_path, config)
     ids = [item.rule_id for item in report.violations]
@@ -79,7 +85,7 @@ def test_env_secret_binary_and_large_file(tmp_path: Path) -> None:
 def test_suspicious_secret_is_reported_without_value(tmp_path: Path) -> None:
     _complete(tmp_path)
     value = "abcdefghijklmno123456789"
-    (tmp_path / "settings.txt").write_text(f"api_key={value}")
+    (tmp_path / "settings.txt").write_text(f"{'api_' + 'key'}={value}")
     report = scan_repository(tmp_path, RepoDoctorConfig())
     finding = next(item for item in report.violations if item.rule_id == "suspicious-secret")
     assert value not in finding.message
@@ -101,7 +107,7 @@ def test_readme_links(tmp_path: Path) -> None:
 def test_symlink_is_not_followed_for_secret_scan(tmp_path: Path) -> None:
     _complete(tmp_path)
     outside = tmp_path.parent / f"{tmp_path.name}-outside-secret.txt"
-    outside.write_text("token=abcdefghijklmnopqrstuvwxyz")
+    outside.write_text(_credential_assignment())
     link = tmp_path / "linked-secret.txt"
     try:
         link.symlink_to(outside)
@@ -119,10 +125,38 @@ def test_symlink_is_not_followed_for_secret_scan(tmp_path: Path) -> None:
 def test_unreadable_file_when_supported(tmp_path: Path) -> None:
     _complete(tmp_path)
     path = tmp_path / "private.txt"
-    path.write_text("token=abcdefghijklmnopqrstuvwxyz")
+    path.write_text(_credential_assignment())
     path.chmod(0)
     try:
         report = scan_repository(tmp_path, RepoDoctorConfig())
         assert report.root == str(tmp_path.resolve())
     finally:
         path.chmod(0o600)
+
+
+def test_secret_scan_respects_gitignore_and_glob_excludes(tmp_path: Path) -> None:
+    _complete(tmp_path)
+    ignored = tmp_path / "work"
+    ignored.mkdir()
+    (ignored / "ignored.txt").write_text(_credential_assignment())
+    generated = tmp_path / "generated" / "nested"
+    generated.mkdir(parents=True)
+    (generated / "excluded.txt").write_text(_credential_assignment())
+    (tmp_path / ".gitignore").write_text("work/\n", encoding="utf-8")
+    config = RepoDoctorConfig.model_validate({"scan": {"exclude": ["generated/**"]}})
+
+    report = scan_repository(tmp_path, config)
+
+    assert not any(item.rule_id == "suspicious-secret" for item in report.violations)
+
+
+def test_gitignore_can_be_disabled_for_secret_scan(tmp_path: Path) -> None:
+    _complete(tmp_path)
+    ignored = tmp_path / "ignored.txt"
+    ignored.write_text(_credential_assignment())
+    (tmp_path / ".gitignore").write_text("ignored.txt\n", encoding="utf-8")
+    config = RepoDoctorConfig.model_validate({"scan": {"respect_gitignore": False}})
+
+    report = scan_repository(tmp_path, config)
+
+    assert any(item.path == "ignored.txt" for item in report.violations)

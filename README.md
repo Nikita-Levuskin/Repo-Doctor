@@ -4,8 +4,20 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-Repo Doctor — учебная CLI-утилита для рекурсивного аудита репозиториев и безопасного
-создания недостающих служебных файлов. По умолчанию программа только читает файлы.
+Repo Doctor — утилита с CLI и настольным интерфейсом для аудита репозиториев и создания
+недостающих служебных файлов. По умолчанию программа только читает файлы.
+
+Версия 1.1.0 также предоставляет настольный интерфейс:
+
+```bash
+repo-doctor-gui
+# либо python -m repo_doctor.gui
+```
+
+В окне доступны выбор каталога и конфигурации, таблица нарушений, план и применение
+исправлений с подтверждением. Длительные операции выполняются в фоне; закрытие окна
+блокируется до завершения операции. Для GUI необходим Python с Tkinter/Tk. CLI работает
+без графических компонентов. GUI использует то же ядро и не выполняет внешние PR/MR.
 
 ## Возможности
 
@@ -13,9 +25,14 @@ Repo Doctor — учебная CLI-утилита для рекурсивног�
 - обнаружение случайно добавленных `.env`, типовых строк секретов и битых локальных ссылок README;
 - текстовый и JSON-отчёты с кодом правила, уровнем, путём и способом исправления;
 - генерация отсутствующих файлов из Jinja2-шаблонов только с явным `--apply`;
-- загрузка правил из YAML или JSON;
+- автоматическая загрузка `.repo-doctor.yml` и поддержка YAML/JSON;
+- исключения по glob-путям и учёт корневого `.gitignore`;
 - единый интерфейс и адаптеры GitHub Pull Request / GitLab Merge Request;
-- mock-тесты HTTP без обращения к реальным аккаунтам.
+- изолированные HTTP-тесты и отдельные сквозные проверки на настоящих файлах.
+
+Генератор создаёт пять служебных файлов. Созданный workflow проверяет корректность
+`pyproject.toml` и синтаксис Python-файлов. Команды сборки и тестирования конкретного
+проекта добавляются отдельно.
 
 ## Требования
 
@@ -24,10 +41,16 @@ Repo Doctor — учебная CLI-утилита для рекурсивног�
 
 ## Установка
 
-Напрямую из GitHub:
+Конкретный опубликованный релиз из GitHub:
 
 ```bash
-pipx install git+https://github.com/Nikita-Levuskin/Repo-Doctor.git
+pipx install git+https://github.com/Nikita-Levuskin/Repo-Doctor.git@v1.1.0
+```
+
+Тот же релиз можно установить готовым универсальным wheel:
+
+```bash
+pipx install https://github.com/Nikita-Levuskin/Repo-Doctor/releases/download/v1.1.0/repo_doctor-1.1.0-py3-none-any.whl
 ```
 
 Из локального checkout:
@@ -66,6 +89,9 @@ repo-doctor config validate config.example.yaml
 через символическую ссылку запрещается. Повторный запуск после исправления не создаёт
 дубликатов.
 
+`--overwrite` намеренно заменяет все управляемые шаблонами файлы, поэтому сначала следует
+посмотреть план через `--dry-run --overwrite`.
+
 ```bash
 repo-doctor fix ./demo/broken-repository --dry-run
 repo-doctor fix ./demo/broken-repository --apply
@@ -73,7 +99,13 @@ repo-doctor fix ./demo/broken-repository --apply
 
 ## Конфигурация
 
-Формат показан в [`config.example.yaml`](config.example.yaml). Поддерживаются правила:
+Формат показан в [`config.example.yaml`](config.example.yaml). Без `--config` утилита ищет
+в корне репозитория ровно один файл `.repo-doctor.yaml`, `.repo-doctor.yml` или
+`.repo-doctor.json`. Явный `--config` имеет приоритет. Параметр `scan.exclude` поддерживает
+имена и glob-пути, а `scan.respect_gitignore` управляет учётом корневого `.gitignore` при
+поиске секретов. Файлы `.env` всё равно проверяются отдельным правилом.
+
+Поддерживаются правила:
 
 - `required-readme`;
 - `required-license`;
@@ -113,18 +145,27 @@ push: исходная ветка должна уже существовать �
 ```bash
 ruff check .
 mypy src
-pytest --cov=repo_doctor --cov-report=term-missing --cov-fail-under=80
+pytest --cov=repo_doctor --cov-branch --cov-report=term-missing --cov-fail-under=80
 python -m build
 python -m twine check dist/*
 ```
 
 CI выполняет проверки на Linux, macOS и Windows, а также отдельно проверяет Python 3.12
-и 3.13. Workflow релиза собирает wheel/sdist и публикует их в GitHub Release.
+— 3.14. Workflow релиза собирает wheel/sdist, публикует их в GitHub Release и добавляет
+`SHA256SUMS` вместе с attestations происхождения сборки.
 Инструкция сопровождающего —
 [`docs/releasing.md`](docs/releasing.md).
 
-Материалы курсового проекта находятся в каталоге [`docs`](docs/requirements.md). Полный
-сценарий демонстрации приведён в [`docs/defense/demo-script.md`](docs/defense/demo-script.md).
+Сам проект проходит собственный аудит:
+
+```bash
+repo-doctor check .
+# Repo Doctor: no violations found
+```
+
+Требования и устройство приложения описаны в [`docs/requirements.md`](docs/requirements.md),
+команды пользователя — в [`руководстве`](docs/program/user-guide.md).
+Результаты проверок версии 1.1.0 собраны в [`протоколе`](docs/verification-2026.md).
 
 ## Ограничения
 

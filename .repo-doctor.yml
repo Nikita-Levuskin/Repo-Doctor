@@ -1,0 +1,3 @@
+version: 1
+scan:
+  respect_gitignore: true
