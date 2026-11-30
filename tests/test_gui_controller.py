@@ -32,7 +32,7 @@ def test_apply_rescans_and_preserves_files_created_after_scan(tmp_path: Path) ->
     report, actions = session.apply()
     assert not report.violations
     assert len(actions) == 4
-    assert (tmp_path / "README.md").read_text() == "# User content\n"
+    assert (tmp_path / "README.md").read_text(encoding="utf-8") == "# User content\n"
     repeated = execute(str(tmp_path), "", "apply")
     assert repeated.actions == ()
     assert repeated.session is not None and not repeated.session.report.violations
@@ -45,10 +45,10 @@ def test_explicit_config_and_overwrite_are_intentional(tmp_path: Path) -> None:
     (tmp_path / "README.md").write_text("User README\n", encoding="utf-8")
     planned = execute(str(tmp_path), str(config), "plan", overwrite=True)
     assert len(planned.actions) == 5
-    assert (tmp_path / "README.md").read_text() == "User README\n"
+    assert (tmp_path / "README.md").read_text(encoding="utf-8") == "User README\n"
     result = execute(str(tmp_path), str(config), "apply", overwrite=True)
     assert all(action.status == "replaced" for action in result.actions)
-    assert "Desktop demo" in (tmp_path / "README.md").read_text()
+    assert "Desktop demo" in (tmp_path / "README.md").read_text(encoding="utf-8")
 
 
 def test_errors_are_reported_without_writes(tmp_path: Path) -> None:
