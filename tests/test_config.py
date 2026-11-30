@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from repo_doctor.config import ConfigError, load_config
+from repo_doctor.config import ConfigError, discover_config, load_config
 
 
 def test_default_config() -> None:
@@ -48,3 +48,17 @@ def test_non_object_config(tmp_path: Path) -> None:
     path.write_text("- one\n- two\n")
     with pytest.raises(ConfigError, match="root must be an object"):
         load_config(path)
+
+
+def test_config_is_discovered_from_repository_root(tmp_path: Path) -> None:
+    path = tmp_path / ".repo-doctor.yml"
+    path.write_text("scan:\n  max_file_size: 256\n", encoding="utf-8")
+    assert discover_config(tmp_path) == path
+    assert load_config(None, root=tmp_path).scan.max_file_size == 256
+
+
+def test_multiple_discovered_configs_are_rejected(tmp_path: Path) -> None:
+    (tmp_path / ".repo-doctor.yml").write_text("version: 1\n", encoding="utf-8")
+    (tmp_path / ".repo-doctor.json").write_text('{"version": 1}\n', encoding="utf-8")
+    with pytest.raises(ConfigError, match="Multiple configuration files"):
+        load_config(None, root=tmp_path)

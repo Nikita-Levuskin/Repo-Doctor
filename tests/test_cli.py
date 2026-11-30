@@ -4,6 +4,7 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
+from repo_doctor import __version__
 from repo_doctor.cli import app
 
 runner = CliRunner()
@@ -13,7 +14,7 @@ def test_help_and_version() -> None:
     assert runner.invoke(app, ["--help"]).exit_code == 0
     version = runner.invoke(app, ["--version"])
     assert version.exit_code == 0
-    assert "1.0.0" in version.stdout
+    assert __version__ in version.stdout
 
 
 def test_scan_check_and_fix(tmp_path: Path) -> None:
@@ -52,3 +53,22 @@ def test_cli_errors(tmp_path: Path) -> None:
     assert runner.invoke(app, ["scan", str(tmp_path), "--format", "xml"]).exit_code == 2
     missing = runner.invoke(app, ["scan", str(tmp_path / "missing")])
     assert missing.exit_code == 2
+    invalid_provider = runner.invoke(
+        app,
+        [
+            "pr", str(tmp_path), "--provider", "invalid", "--owner", "student",
+            "--repository", "demo", "--source-branch", "fixes", "--dry-run",
+        ],
+    )
+    assert invalid_provider.exit_code == 2
+    assert "github or gitlab" in invalid_provider.stderr
+
+
+def test_scan_uses_discovered_config(tmp_path: Path) -> None:
+    (tmp_path / ".repo-doctor.yml").write_text(
+        "rules:\n  required-readme:\n    enabled: false\n",
+        encoding="utf-8",
+    )
+    result = runner.invoke(app, ["scan", str(tmp_path), "--format", "json"])
+    assert result.exit_code == 0
+    assert "required-readme" not in result.stdout

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class Severity(StrEnum):
     """Violation severity."""
 
+    # String values form the shared CLI/JSON contract; presentation labels live in adapters.
     INFO = "info"
     WARNING = "warning"
     ERROR = "error"
@@ -19,31 +20,40 @@ class Severity(StrEnum):
 class Violation(BaseModel):
     """One audit finding."""
 
+    # Keep a rule identifier separate from prose so callers can filter and configure it.
     rule_id: str
     severity: Severity
+    # Secret detection reports a description, never the matched credential value.
     message: str
     path: str = "."
     suggestion: str | None = None
+    # This flag advertises a supported fix; it is not permission to overwrite the path.
     auto_fixable: bool = False
 
 
 class AuditReport(BaseModel):
     """Serializable scan result."""
 
+    # Plain strings keep the report serializable without requiring live Path objects.
     root: str
+    # Every report owns its list; an omitted field must not share mutable findings.
     violations: list[Violation] = Field(default_factory=list)
 
     @property
     def has_errors(self) -> bool:
+        # Derive the CI decision from current findings instead of storing a stale flag.
+        # This property is not a declared Pydantic field in the serialized report.
         return any(item.severity is Severity.ERROR for item in self.violations)
 
 
 class RuleSettings(BaseModel):
     """Per-rule switches."""
 
+    # Reject misspelled setting names rather than silently accepting an ineffective policy.
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = True
+    # None preserves the built-in rule severity; it does not suppress the finding.
     severity: Severity | None = None
 
 
@@ -52,8 +62,29 @@ class ScanSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # The byte limit applies to content inspection, not to the total repository size.
     max_file_size: int = Field(default=1_048_576, gt=0)
-    exclude: list[str] = Field(default_factory=lambda: [".git", ".venv", "node_modules"])
+    # Supplying a list replaces this default; retain required exclusions in custom configs.
+    exclude: list[str] = Field(
+        default_factory=lambda: [
+            ".git",
+            ".hg",
+            ".svn",
+            ".venv",
+            "venv",
+            "node_modules",
+            "__pycache__",
+            ".mypy_cache",
+            ".pytest_cache",
+            ".ruff_cache",
+            ".tox",
+            ".nox",
+            "build",
+            "dist",
+            "*.egg-info",
+        ]
+    )
+    respect_gitignore: bool = True
 
 
 class TemplateSettings(BaseModel):
@@ -61,6 +92,7 @@ class TemplateSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # None lets the generator use the root name; the holder needs an explicit user decision.
     project_name: str | None = None
     license_holder: str = "ТРЕБУЕТ УТОЧНЕНИЯ"
     python_package: str = "project"
@@ -71,7 +103,9 @@ class RepoDoctorConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # This is the configuration format version, independent of the application release.
     version: int = Field(default=1, ge=1, le=1)
+    # Schema validation covers values; the rule registry separately validates dictionary keys.
     rules: dict[str, RuleSettings] = Field(default_factory=dict)
     scan: ScanSettings = Field(default_factory=ScanSettings)
     templates: TemplateSettings = Field(default_factory=TemplateSettings)
@@ -80,6 +114,7 @@ class RepoDoctorConfig(BaseModel):
 class FixAction(BaseModel):
     """Planned or completed file generation."""
 
+    # Status and reason describe a preview or completed action, not a persistent job record.
     path: str
     status: str
     reason: str
@@ -88,6 +123,8 @@ class FixAction(BaseModel):
 class PullRequestRequest(BaseModel):
     """Provider-neutral change request."""
 
+    # Credentials stay outside the request model so a dry-run can safely serialize its fields.
+    # These fields describe a remote request; they do not commit or publish a local branch.
     owner: str
     repository: str
     source_branch: str
@@ -102,5 +139,6 @@ def relative_display(path: Path, root: Path) -> str:
     try:
         value = path.relative_to(root)
     except ValueError:
+        # Display normalization is not authorization; write targets need a containment check.
         return "."
     return value.as_posix() or "."

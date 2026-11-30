@@ -79,3 +79,16 @@ def test_unexpected_success_payload(
     client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(201, json=[])))
     with pytest.raises(ProviderError, match="unexpected"):
         GitHubProvider(client).create(pr_request)
+
+
+def test_invalid_json_success_payload(
+    monkeypatch: pytest.MonkeyPatch, pr_request: PullRequestRequest
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(201, text="not-json", headers={"content-type": "text/plain"})
+        )
+    )
+    with pytest.raises(ProviderError, match="invalid JSON"):
+        GitHubProvider(client).create(pr_request)
